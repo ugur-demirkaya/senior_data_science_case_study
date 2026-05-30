@@ -1,0 +1,92 @@
+rules:
+  - id: R001
+    name: "High Amount Foreign Night"
+    description: "Yüksek tutarlı yabancı ülkeden gece yapılan işlem - en kritik fraud pattern'i"
+    priority: 1
+    condition: "TransactionAmt > 5000 and is_foreign == 1 and is_night == 1"
+    action: "flag_critical"
+    risk_boost: 0.30
+    explanation: "Yüksek tutar (${TransactionAmt}) + yabancı ülke + gece saati (saat ${txn_hour}) birleşimi - yüksek fraud riski"
+
+  - id: R002
+    name: "Velocity Attack"
+    description: "Kısa sürede çok sayıda işlem - kart testi veya velocity attack şüphesi"
+    priority: 1
+    condition: "time_since_last_txn > 0 and time_since_last_txn < 120"
+    action: "flag_critical"
+    risk_boost: 0.25
+    explanation: "Son işlemden ${time_since_last_txn}s sonra yeni işlem - velocity attack pattern'i"
+
+  - id: R003
+    name: "New Device High Amount"
+    description: "Yeni cihazdan yapılan yüksek tutarlı işlem - hesap ele geçirme şüphesi"
+    priority: 2
+    condition: "user_n_device_types > 2 and TransactionAmt > 1000"
+    action: "flag_high"
+    risk_boost: 0.20
+    explanation: "${user_n_device_types} farklı cihazdan yüksek tutarlı (${TransactionAmt}) işlem - hesap ele geçirme riski"
+
+  - id: R004
+    name: "Email Domain Mismatch Rapid"
+    description: "Farklı email domainleri ve hızlı işlem - kimlik değişikliği şüphesi"
+    priority: 2
+    condition: "email_domain_match == 0 and time_since_last_txn > 0 and time_since_last_txn < 600"
+    action: "flag_high"
+    risk_boost: 0.15
+    explanation: "Email domain uyuşmazlığı + hızlı işlem (${time_since_last_txn}s) - kimlik değişikliği şüphesi"
+
+  - id: R005
+    name: "Card Address Mismatch"
+    description: "Kart çok farklı adreslerden kullanılıyor - card sharing veya fraud"
+    priority: 2
+    condition: "card_n_addr > 5 and m_cols_match_count < 3"
+    action: "flag_high"
+    risk_boost: 0.15
+    explanation: "${card_n_addr} farklı adres + düşük match sayısı (${m_cols_match_count}) - kart paylaşıma veya dolandırıcılık şüphesi"
+
+  - id: R006
+    name: "First Transaction High Amount"
+    description: "İlk veya ikinci işlemde yüksek tutar - yeni hesap fraud'u"
+    priority: 3
+    condition: "txn_count_prior < 2 and TransactionAmt > 500"
+    action: "flag_medium"
+    risk_boost: 0.10
+    explanation: "İlk işlemlerden birinde yüksek tutar (${TransactionAmt}) - yeni hesap dolandırıcılığı riski"
+
+  - id: R007
+    name: "Cross Country Transaction"
+    description: "Kısa sürede farklı ülkelerden işlem - fiziksel olarak imkansız"
+    priority: 1
+    condition: "is_foreign == 1 and time_since_last_txn > 0 and time_since_last_txn < 3600"
+    action: "flag_critical"
+    risk_boost: 0.30
+    explanation: "Yabancı ülke işlemi + son işlem ${time_since_last_txn}s önce - ülkeler arası hızlı geçiş imkansız"
+
+  - id: R008
+    name: "Cash Out Night High"
+    description: "Gece saatlerinde nakit çekme benzeri yüksek tutarlı işlem"
+    priority: 2
+    condition: "is_night == 1 and TransactionAmt > 2000 and amount_deviation_5x == 1"
+    action: "flag_high"
+    risk_boost: 0.20
+    explanation: "Gece + yüksek tutar (${TransactionAmt}) + kullanıcı ortalamasından 5x sapma - nakit çekme fraud'u"
+
+  - id: R009
+    name: "Billing Shipping Mismatch Foreign"
+    description: "Billing/shipping uyuşmazlığı ve yabancı işlem - kargo dolandırıcılığı"
+    priority: 2
+    condition: "is_foreign == 1 and card_n_addr > 3 and TransactionAmt > 1000"
+    action: "flag_high"
+    risk_boost: 0.15
+    explanation: "Yabancı + ${card_n_addr} farklı adres + yüksek tutar (${TransactionAmt}) - kargo dolandırıcılığı riski"
+
+  - id: R010
+    name: "Repeated Small Amounts"
+    description: "Kısa sürede tekrarlanan küçük tutarlar - kart testi pattern'i"
+    priority: 3
+    condition: "time_since_last_txn > 0 and time_since_last_txn < 300 and TransactionAmt < 10"
+    action: "flag_medium"
+    risk_boost: 0.10
+    explanation: "Hızlı ardaşık (${time_since_last_txn}s) küçük tutarlı (${TransactionAmt}) işlem - kart testi pattern'i"
+
+conflict_resolution: "max_boost"
