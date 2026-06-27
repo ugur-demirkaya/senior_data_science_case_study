@@ -1,35 +1,67 @@
-# Data files
+# ----- Data and artifacts (NOT to be committed) -----
 data/raw/
 data/processed/
-data/outputs/
+data/outputs/*.parquet
+data/outputs/*.json
+data/outputs/*.html
+data/outputs/ml_experiments/*.png
 data/chroma_db/
 
-# Environment
-.env
+# ----- MLflow -----
+mlruns/
+mlartifacts/
+mlflow.db
+mlflow.db-*
 
-# Python
+# ----- Model artifacts -----
+*.pkl
+*.joblib
+
+# ----- Environment & secrets -----
+.env
+.venv/
+venv/
+env/
+*.env.local
+*.env.*.local
+
+# ----- Python -----
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*$py.class
+*.so
 .Python
 *.egg-info/
 dist/
 build/
+*.egg
 
-# Model artifacts
-*.pkl
-*.npy
+# ----- Jupyter -----
+.ipynb_checkpoints/
 
-# IDE
+# ----- IDE -----
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# OS
+*.iml
 .DS_Store
-Thumbs.db
 
-# Jupyter
-.ipynb_checkpoints/
+# ----- OS -----
+Thumbs.db
+desktop.ini
+
+# ----- Test/coverage -----
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.tox/
+.cache
+
+# ----- Documentation build -----
+docs/_build/
+site/
+
+# ----- Streamlit -----
+.streamlit/secrets.toml

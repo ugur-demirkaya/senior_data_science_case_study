@@ -41,6 +41,7 @@ graph TB
         RV[/rules/evaluate]
         RQ[/rag/query]
         HL[/health]
+        UI[Streamlit Demo]
     end
 
     subgraph "LLM Katmanı"
@@ -48,6 +49,11 @@ graph TB
         G4[gemma4:e2b 7.2GB]
         QW[qwen2.5:1.5b 986MB]
         G3[gemma3:1b 815MB]
+    end
+
+    subgraph "MLOps Katmanı"
+        MLF[MLflow Tracking]
+        DRIFT[Drift Report<br/>Evidently/PSI]
     end
 
     RAW --> DL --> PQ
@@ -72,6 +78,10 @@ graph TB
     EX --> ORC & RAG
     RV --> AE & CE & RE
     RQ --> RAG
+    UI -.->|HTTP| API
+
+    AE -.->|train metrics| MLF
+    PQ -.->|reference vs current| DRIFT
 
     OLL --- G4 & QW & G3
     ORC -->|orchestrator| G4
@@ -298,7 +308,7 @@ BaseDetector (ABC)
 
 **1. ColumnDetector:** En yüksek varyanslı 30 numeric kolon seçilir. RobustScaler ile normalize edilip IsolationForest (contamination=0.01) uygulanır. `score_samples()` negatif değer döner → 1-normalized ile [0,1] aralığına çevrilir.
 
-**2. MultivariateDetector:** 50 engineered feature üzerinde IsolationForest (200 estimator) çalışır. Feature seçimi: Önce domain-specific feature'lar (txn_hour, amount_zscore, geo_risk_score vb.), yetersizse varyans bazlı tamamama.
+**2. MultivariateDetector:** 50 engineered feature üzerinde IsolationForest (200 estimator) çalışır. Feature seçimi: Önce domain-specific feature'lar (txn_hour, amount_zscore, geo_risk_score vb.), yetersizse varyans bazlı tamamlama.
 
 **3. EntityDetector:** Rule-based skorlama:
 - %35 Z-score sapması (amount_zscore / 5)
@@ -468,6 +478,37 @@ Birden fazla kural tetiklendiğinde tüm boost'lar toplanmaz — en yüksek boos
 
 Neden max_boost? Sum boost çakışan kuralların skorunu aşırı şişirir. Örneğin R001 (+0.25) + R002 (+0.20) = +0.45, bu final skoru 1.0'ın üzerine çıkarabilir. Max_boost daha konservatiftir ve her kuralın etkisini korur.
 
+### Vektörize Implementasyon (Optimizasyon)
+
+İlk implementasyon `iterrows()` + `eval()` ile her satırı tek tek işliyordu — 590K satırda ~140 saniye. Bu yapı NumPy boolean masking + regex-based condition parser ile vektörize edilmiştir.
+
+**Mimari:**
+
+```
+YAML koşul stringi ("X>5 and Y==1")
+    ↓ regex parser (_CLAUSE_RE)
+(col, operator, value) çiftleri
+    ↓ NumPy ufuncs (np.greater, np.equal, ...)
+Boolean mask'ler
+    ↓ bitwise & ile birleştirme
+Tek boolean Series (tetiklenen satırlar)
+    ↓ np.where(mask, boost, 0.0)
+Nümerik risk boost katmanı
+```
+
+- **Regex:** `^\s*(\w+)\s*(==|!=|>=|<=|>|<)\s*([0-9.]+)\s*$` her clause'u parse eder
+- **Operator mapping:** `_OPS` dict'i string → `np.greater`, `np.equal`, vs.
+- **Fail-safe:** Eksik kolon → `pd.Series(False)`, parse edilemeyen clause → `eval()` fallback
+- **Detay modu:** `evaluate(df, with_detailed_explanations=True)` template formatlama opsiyonel
+
+| Versiyon | Yöntem | 590K satır |
+|----------|--------|------------|
+| v1 (iterrows + eval) | Satır bazlı `eval()` | ~140 saniye |
+| v2 (vektörize) | NumPy boolean mask + regex | **0.12 saniye** |
+| **Hız artışı** | — | **~1170×** |
+
+Her iki versiyon da aynı hit sayılarını üretir (R002=38.529, R005=234.935, vs.) — yani sadece hız iyileştirmesi, davranış değişikliği yoktur.
+
 ### Explainability
 
 Her kural tetiklendiğinde `explanation` template'i formatlanır:
@@ -476,7 +517,7 @@ R001: "Yüksek tutarlı yabancı gece işlemi: 523.50"
 R002: "Velocity attack: Son işlemden 45 saniye geçmiş"
 ```
 
-Bu açıklamalar RuleEngine çıktısında `context_explanation` alanında birleştirilir ve downstream explain agent tarafından kullanılır.
+Detaylı açıklama `with_detailed_explanations=True` ile üretilir; hız modunda kısa `"R001(High Amount Foreign Night: +0.30)"` etiketi kullanılır. Bu açıklamalar RuleEngine çıktısında `rule_explanation` alanında birleştirilir.
 
 ### Sonuçlar
 
@@ -486,6 +527,7 @@ Bu açıklamalar RuleEngine çıktısında `context_explanation` alanında birle
 | Final normal mean | 0.224 |
 | Separation | +0.434 |
 | Kuralları tetikleyen satır | 293.119 / 590.540 |
+| Rule evaluation süresi | 0.12 saniye (vektörize, 590K satır) |
 
 ---
 
@@ -646,6 +688,24 @@ Her endpoint'in kendi request/response modeli vardır:
 - Pipeline hatası → 500
 - Pydantic validation → 422 (otomatik)
 
+### Pre-Computed Cache Mimarisi
+
+API, pipeline çıktısını (anomaly_scores.parquet, context_adjusted_scores.parquet, rule_evaluation.parquet) başlangıçta belleğe yükler. Her `/score` ve `/rules/evaluate` çağrısında model inference yapmaz — cache'ten lookup yapar (~50ms). Featured data (101MB) lazy-load ile sadece `/explain` çağrıldığında yüklenir.
+
+### Streamlit Demo UI
+
+FastAPI servisi çalışırken `streamlit_app.py` ile interaktif demo arayüzü sunulur (`http://localhost:8501`). 5 sayfadan oluşur:
+
+| Sayfa | İşlev |
+|-------|-------|
+| Dashboard | API health, mimari özet, performans metrikleri |
+| Transaction Lookup | TransactionID seç → 5 katman skor + gauge + radar chart + tetiklenen kurallar |
+| RAG Query | Türkçe soru sor → ChromaDB'den cevap + kaynaklar (180s timeout, Ollama soğuk başlangıç için) |
+| Rule Engine | 10 YAML kural detayı + hit istatistikleri bar chart |
+| Drift Monitor | PSI tablosu, drifted kolonlar, top-30 dağılım chart |
+
+Streamlit API'ye `requests` ile bağlanır, pipeline tekrar çalıştırmaz. Modül `streamlit run streamlit_app.py` ile başlatılır.
+
 ---
 
 ## Adım 11: Supervized ML Deneyleri
@@ -802,6 +862,84 @@ CV-Test gap (0.045) distribution shift'ten. Modelin belirsiz olduğu örnekleri 
 
 ---
 
+## Adım 14: MLOps & Monitoring
+
+Bu aşama, case study'nin_CORE kapsamı dışında ancak production-grade sistemler için kritik olduğu için eklenmiştir. İki ana bileşenden oluşur: experiment tracking (MLflow) ve data drift monitoring (Evidently + manuel PSI fallback).
+
+### MLflow — Experiment Tracking ve Model Registry
+
+Supervised training adımı (`scripts/run_pipeline.py` içindeki `train_supervized` fonksiyonu) MLflow ile entegredir.
+
+**Loglanan içerik:**
+
+| Kategori | Alanlar |
+|----------|---------|
+| Parameters | `max_depth=7`, `learning_rate=0.05`, `n_estimators=1000`, `scale_pos_weight`, `subsample`, `colsample_bytree`, `reg_alpha`, `reg_lambda`, `train_rows`, `test_rows`, `feature_count` |
+| Metrics | `test_auc`, `test_average_precision`, `best_iteration` |
+| Model | `mlflow.xgboost.log_model` ile XGBoost modeli, `infer_signature` ile input/output signature, `input_example` |
+| Experiment | `fraud_detection_supervized` |
+
+**Önemli teknik nokta:**
+
+- `mlflow.autolog()` kullanılmadı — çünkü autolog + manuel `log_params` çakışması duplicate parametrelere yol açıyor. Bunun yerine tüm parametreler ve metrikler manuel loglanır.
+- Model, `joblib.dump` sonrasında `mlflow.xgboost.log_model` ile kaydedilir — böylece artifact önce pickle olarak diske yazılır, sonra MLflow registry'ye yüklenir.
+- MLflow yüklü değilse pipeline fail-soft çalışır — training normal tamamlanır, sadece loglama atlanır.
+
+**Kullanım:**
+
+```bash
+# Pipeline çalıştır (training sırasında MLflow otomatik loglar)
+python scripts/run_pipeline.py
+
+# UI başlat
+mlflow ui --host 127.0.0.1 --port 5000
+```
+
+### Evidently — Drift Monitoring (PSI)
+
+Train ve test setleri arasındaki dağılım değişimini PSI (Population Stability Index) ile ölçer.
+
+**Mimari sorunu:** Evidently 0.7.x, pydantic v1 ve Python 3.12 arasında bilinen bir uyumsuzluk içeriyor (`ForwardRef._evaluate() missing 1 required keyword-only argument`). Bu yüzden script (<code>scripts/run_drift_report.py</code>) **manuel PSI fallback** mekanizması kullanır:
+
+1. Evidently import edilmeye çalışılır
+2. Import veya rapor üretimi başarısız olursa → manuel PSI hesaplama devreye girer
+3. İki mod da HTML + JSON çıktı üretir; `report_engine` alanı hangi motorun kullanıldığını gösterir
+
+**PSI hesaplama:**
+
+```
+PSI = Σ (actual_pct - expected_pct) × ln(actual_pct / expected_pct)
+```
+
+- 10 eşit bin'e bölme
+- Sıfır bölme önlemek için 0.0001 floor uygulanır
+- `lo == hi` (değişmeyen feature) için PSI = 0
+
+**Threshold'lar:**
+
+| PSI | Yorum | Eylem |
+|-----|-------|-------|
+| < 0.1 | Drift yok | İzleme devam |
+| 0.1 - 0.2 | Mild drift | Dikkatli izleme |
+| > 0.2 | Drift tespit edildi | Retraining gerekli |
+
+**Pipeline çıktısı (590K satır örneği):**
+
+- Toplam kontrol edilen feature: 436
+- Drift tespit edilen: 12 (D15, V1-V3, V6-V9, id_13, txn_day, vs.)
+- En yüksek PSI: `txn_day` (14.2 — beklenen, çünkü train/test time-based split)
+
+### CI/CD Pipeline (GitHub Actions)
+
+`.github/workflows/ci.yml` her push ve PR'da çalışır:
+
+1. **Lint job:** `compileall` ile syntax check + `flake8` (continue-on-error — stil hatası build'i kırmaz)
+2. **Test job:** Key modül import testleri (`src.container.Container`, `src.rules.evaluator.RuleEvaluator`, `src.api.main.app`, `streamlit_app`, vs.) + `pytest` (continue-on-error)
+
+CI, repo'ya push yaptıktan sonra GitHub'da "Actions" sekmesinde görünür.
+
+---
+
 ## Ek: Tasarım Desenleri Özeti
 
 | Desen | Uygulama | Amacı |
@@ -829,24 +967,26 @@ CV-Test gap (0.045) distribution shift'ten. Modelin belirsiz olduğu örnekleri 
 
 ### Darboğaz Analizi
 
-| Bileşen | Süre | Toplam İçindeki Pay | Optimizasyon Önerisi |
+| Bileşen | Süre | Toplam İçindeki Pay | Durum / Optimizasyon |
 |---------|------|---------------------|---------------------|
 | Feature Engineering | ~3s | %6 | Pre-computed featured_data.parquet kullanımı |
 | IsolationForest (Column) | ~2s | %4 | Model caching, mini-batch inference |
 | IsolationForest (Multivariate) | ~8s | %15 | Model caching, daha az estimator |
 | SupervizedDetector (XGBoost) | ~4s | %7 | Model caching, GPU inference |
 | Context Adjustment | ~1s | %2 | Vektörize işlemler zaten hızlı |
-| Rule Evaluation (R005) | ~140s | %66 | En yavaş kural, vektörize eval |
+| **Rule Evaluation (vektörize)** | **~0.12s** | **~%0** | ✅ NumPy mask + regex parser ile 1170x hızlandırıldı |
 | Ollama LLM çağrısı | ~10-15s/cağrı | %40-60 | GPU inference, model küçültme |
+
+> **Not:** Rule evaluation ilk implementasyonda `iterrows()` + `eval()` ile ~140 saniye sürüyordu. NumPy boolean masking + regex-based condition parser ile **0.12 saniyeye** indirildi. Bu optimizasyon sayesinde rule evaluation artık darboğaz değil — en büyük darboğaz artık IsolationForest inference (~14s toplam).
 
 ### SLA Hedefleri (Production Önerileri)
 
 | Metrik | Mevcut | Hedef | Nasıl Ulaşılır |
 |--------|--------|-------|----------------|
-| `/score` latency | ~15s | <2s | Pre-computed scores, Redis cache, GPU inference |
+| `/score` latency | <50ms (pre-computed cache) | <50ms | Mevcut cache yapısı korunmalı |
 | `/explain` latency | ~30s | <5s | LLM caching, streaming response, daha küçük model |
 | `/rag/query` latency | ~15s | <3s | Embedding cache, daha küçük model |
-| `/rules/evaluate` latency | ~15s | <2s | R005 optimizasyonu, vektörize eval |
+| `/rules/evaluate` latency | <50ms (pre-computed cache) | <50ms | Mevcut cache yapısı korunmalı |
 | API uptime | - | %99.9 | Load balancer, health check, auto-restart |
 | Eşzamanlı istek | 1 | 100+ | Uvicorn workers, async inference |
 
@@ -859,8 +999,8 @@ CV-Test gap (0.045) distribution shift'ten. Modelin belirsiz olduğu örnekleri 
 | Supervized Model Eğitimi | ~86s | ~6.900 |
 | Anomaly Detection (5 katman) | ~55s | ~10.700 |
 | Context Adjustment | ~1s | ~590.000 |
-| Rule Evaluation | ~311s | ~1.900 |
-| **Toplam** | **~506s** | **~1.167** |
+| Rule Evaluation (vektörize) | ~0.12s | ~4.900.000 |
+| **Toplam** | **~195s** | **~3.030** |
 
 ---
 

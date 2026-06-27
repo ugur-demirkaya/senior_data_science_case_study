@@ -1,351 +1,300 @@
-# Fraud & Anomali Tespit Platformu
+# 🛡️ Fraud & Anomaly Detection Platform
 
-IEEE-CIS Fraud Detection veri seti üzerinde çok katmanlı anomali tespiti, kural motoru, RAG ve multi-agent AI yapısı kullanan kapsamlı bir dolandırıcılık tespit platformu.
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![MLflow](https://img.shields.io/badge/MLflow-0194E2?logo=mlflow&logoColor=white)](https://mlflow.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
 
-## Proje Özeti
+A production-grade **multi-layer fraud & anomaly detection platform** built on the IEEE-CIS dataset, featuring supervised ML, context-aware rules, vectorized YAML rule engine, RAG (Retrieval-Augmented Generation) with local LLM, and a multi-agent orchestration system — all running on local infrastructure with zero paid API dependency.
 
-Bu proje, LOGO SDS case study kapsamında geliştirilmiş olup aşağıdaki bileşenleri içermektedir:
+> Designed as a reference architecture for **real-time fraud detection in ERP / financial systems**.
 
-- **Veri Yükleme & Profiling:** Transaction ve identity veri setlerinin birleştirilmesi, null/kalite analizi, outlier tespiti
-- **Feature Engineering:** 36 adet temporal, entity, relational ve context feature üretimi (data leakage önlemli)
-- **Çok Katmanlı Anomali Detection:** Column, Multivariate, Entity, Temporal ve SupervizedDetector (XGBoost) katmanları (Strategy pattern)
-- **Supervised ML:** XGBoost ile time-based split, SHAP feature importance, threshold optimizasyonu
-- **Score Aggregation:** MinMax normalizasyon + weighted aggregation (5 katman)
-- **Context Adjust Engine:** 6 context adjuster ile false positive azaltımı
-- **YAML Rule Engine:** 10 yapılandırılabilir kural, 3 öncelik seviyesi, conflict resolution
-- **RAG Pipeline:** ChromaDB + sentence-transformers + Ollama LLM ile knowledge base sorgulama
-- **Multi-Agent AI:** 5 agent, MessageBus, agent-to-agent iletişim, LLM tabanlı görev devretme
-- **FastAPI Servis:** 5 endpoint ile production-ready API
+---
 
-## Gereksinimler
+## ⚡ Key Highlights
+
+| | |
+|---|---|
+| **5-layer anomaly detection** | Column/Multivariate (Isolation Forest) + Entity/Temporal (rule-based) + Supervized (XGBoost) |
+| **Vectorized rule engine** | 140 s → **0.12 s** on 590K rows (~1170× speedup) using NumPy boolean masking |
+| **MLOps-ready** | MLflow experiment tracking, model registry, XGBoost signature logging |
+| **Drift monitoring** | Evidently + manual PSI fallback (Evidently has known Python 3.12 issue) |
+| **RAG pipeline** | ChromaDB + sentence-transformers + Ollama (gemma4:e2b) — fully local |
+| **Multi-agent system** | 5 agents, MessageBus pub/sub, LLM-based task delegation |
+| **FastAPI + Streamlit** | 5 API endpoints + interactive demo UI |
+| **Clean architecture** | Strategy, Composite, Facade, Observer, DI Container, Template Method |
+
+---
+
+## 🏗️ Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Streamlit Demo UI          FastAPI (5 endpoints)               │
+│  (port 8501)                 (port 8000)                        │
+└──────────────────┬─────────────────────────┬────────────────────┘
+                   │                         │
+                   ▼                         ▼
+┌──────────────────────────────────────────────────────────────┐
+│           AnomalyEngine (Facade + Strategy)                 │
+│  ┌──────────┬──────────┬────────┬────────┬──────────────┐    │
+│  │ Column   │ Multi-   │ Entity │Temporal│ Supervized   │    │
+│  │ Detector │ variate  │Detector│Detector│ (XGBoost)    │    │
+│  │ (IF)     │ (IF)     │(Rule)  │(Rule)  │              │    │
+│  └──────────┴──────────┴────────┴────────┴──────────────┘    │
+└─────────────────────────┬────────────────────────────────────┘
+                          ▼
+┌──────────────────────────────────────────────────────────────┐
+│  ContextEngine (Composite)    RuleEngine (Vectorized YAML)   │
+│  6 adjusters                  10 rules, max_boost resolution  │
+└─────────────────────────┬────────────────────────────────────┘
+                          ▼
+┌──────────────────────────────────────────────────────────────┐
+│  RAG Pipeline                Multi-Agent System              │
+│  ChromaDB + Ollama           5 agents + MessageBus            │
+└──────────────────────────────────────────────────────────────┘
+                          │
+                          ▼
+                DI Container (dependency_injector)
+```
+
+---
+
+## 📊 Performance
+
+| Metric | Value |
+|--------|-------|
+| **Dataset** | 590,540 transactions × 434 columns |
+| **Fraud rate** | 3.5% (heavily imbalanced) |
+| **Supervized AP (test set)** | **0.556** |
+| **Supervized AUC-ROC** | 0.919 |
+| **Full pipeline separation** | 0.434 |
+| **Rule engine speed (590K rows)** | 0.12 s (was 140 s) |
+| **API response time** | < 50 ms (pre-computed cache) |
+| **RAG retrieval accuracy** | 8/8 general, 2/4 experimental (Turkish weakness documented) |
+
+See [TECHNICAL_DOC.md](TECHNICAL_DOC.md) for detailed analysis and trade-off discussions.
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
 
 - Python 3.12+
-- Ollama (local LLM)
-- 8GB+ RAM (modeller için)
-- Kaggle API (veri seti indirme)
+- [Ollama](https://ollama.com/) installed and running
+- 8 GB+ RAM (for Ollama models)
+- [Kaggle API](https://www.kaggle.com/docs/api) credentials (for dataset)
 
-## Kurulum
-
-### 1. Repoyu Klonlayın
+### Installation
 
 ```bash
-git clone <repo-url>
-cd sds_case_study
-```
+# 1. Clone the repository
+git clone https://github.com/your-username/fraud-detection-platform.git
+cd fraud-detection-platform
 
-### 2. Python Bağımlılıklarını Yükleyin
+# 2. Create virtual environment (recommended)
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Linux/macOS
 
-```bash
+# 3. Install dependencies
 pip install -r requirements.txt
+
+# 4. Pull Ollama models
+ollama pull gemma4:e2b          # Orchestrator
+ollama pull qwen2.5:1.5b        # Worker (small)
+ollama pull gemma3:1b           # Worker (medium)
 ```
 
-### 3. Ollama Modellerini İndirin
+### Download Dataset
 
 ```bash
-# Orchestrator modeli
-ollama pull gemma4:e2b
-
-# Worker modelleri
-ollama pull qwen2.5:1.5b
-ollama pull gemma3:1b
-```
-
-### 4. Veri Setini İndirin
-
-Kaggle API token'ınızı `~/.kaggle/` dizinine yerleştirin:
-
-```bash
+# Place your Kaggle API key at ~/.kaggle/kaggle.json
 kaggle competitions download -c ieee-fraud-detection
+unzip ieee-fraud-detection.zip -d data/raw/
 ```
 
-CSV dosyalarını `data/raw/` dizinine çıkarın:
-- `train_transaction.csv`
-- `train_identity.csv`
-
-> **Not:** CSV dosyaları pipeline ilk çalıştırmada `DataLoader` tarafından otomatik olarak Parquet formatına dönüştürülür (`merged_data.parquet`). Sonraki çalıştırmalarda Parquet dosyası öncelikli okunur.
-
-### 5. Ortam Değişkenleri
-
-`.env.example` dosyasını `.env` olarak kopyalayın:
+### Run the Pipeline
 
 ```bash
-copy .env.example .env
-```
-
-## Çalıştırma Adımları
-
-### Seçenek 1: Tam Pipeline (Script ile)
-
-```bash
+# 1. Execute the full pipeline (~10 min on CPU)
 python scripts/run_pipeline.py
+
+# 2. Generate drift report
+python scripts/run_drift_report.py
+
+# 3. Start all services (3 separate windows on Windows)
+scripts\start_all.bat          # Windows
+bash scripts/start_all.sh      # Bash
 ```
 
-Bu script sunları sırayla çalıştırır: veri yükleme, feature engineering, supervised model eğitimi, anomali tespiti (5 katman), context adjustment ve rule evaluation. Supervised model dosyası mevcutsa eğitim adımı otomatik atlanır.
+### Access Points
 
-### Seçenek 2: Multi-Agent Pipeline (Python ile)
+| Service | URL |
+|---------|-----|
+| Streamlit Demo UI | http://localhost:8501 |
+| FastAPI Docs (Swagger) | http://localhost:8000/docs |
+| MLflow Tracking UI | http://localhost:5000 |
+| Drift Report | `data/outputs/drift_report.html` (open in browser) |
 
-```python
-from src.container import Container
+---
 
-container = Container()
-orchestrator = container.orchestrator()
-
-# Tam pipeline çalıştır
-results = orchestrator.run_full_pipeline()
-
-# Tek bir transaction'ı açıkla
-explanation = orchestrator.run_explain(
-    transaction_info={"TransactionAmt": 500},
-    anomaly_score=0.6,
-    rule_explanation="R002: Velocity Attack",
-)
-```
-
-### Seçenek 3: API Server
+## 🧪 Manual Run (Step by Step)
 
 ```bash
+# Terminal 1 — FastAPI
 python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+
+# Terminal 2 — MLflow UI
+mlflow ui --host 127.0.0.1 --port 5000
+
+# Terminal 3 — Streamlit
+streamlit run streamlit_app.py
 ```
 
-API dokümantasyonu: `http://localhost:8000/docs`
+---
 
-## API Endpoint'leri
-
-### Anomali Skorlama
-
-```bash
-curl -X POST http://localhost:8000/score \
-  -H "Content-Type: application/json" \
-  -d '{"transaction_id": 2987000}'
-```
-
-Yanıt:
-```json
-{
-  "transaction_id": 2987000,
-  "anomaly_score": 0.22,
-  "context_adjustment": -0.05,
-  "adjusted_score": 0.17,
-  "final_score": 0.27,
-  "risk_level": "low",
-  "layer_scores": {
-    "column": 0.15,
-    "multivariate": 0.28,
-    "entity": 0.22,
-    "temporal": 0.18,
-    "supervized": 0.12
-  }
-}
-```
-
-### Açıklanabilirlik
-
-```bash
-curl -X POST http://localhost:8000/explain \
-  -H "Content-Type: application/json" \
-  -d '{
-    "transaction_id": 2987000,
-    "anomaly_score": 0.6,
-    "rule_explanation": "R002: Velocity Attack",
-    "context_explanation": "Gece saatinde işlem"
-  }'
-```
-
-Yanıt:
-```json
-{
-  "explanation": "Bu işlem şüpheli olarak işaretlenmiştir...",
-  "rag_answer": "Velocity saldırısı tespit edildi...",
-  "llm_summary": "Anomaly score: 0.6000 - R002 kuralı tetiklendi...",
-  "sources": ["experimental_rules.md", "fraud_policy.md"]
-}
-```
-
-### Kural Değerlendirme
-
-```bash
-curl -X POST http://localhost:8000/rules/evaluate \
-  -H "Content-Type: application/json" \
-  -d '{"transaction_id": 2987000}'
-```
-
-Yanıt:
-```json
-{
-  "transaction_id": 2987000,
-  "anomaly_score_raw": 0.22,
-  "anomaly_score_adjusted": 0.17,
-  "final_score": 0.27,
-  "rules_triggered": [
-    {"rule_id": "R002", "boost": 0.20}
-  ],
-  "rules_triggered_count": 1,
-  "conflict_resolution": "max_boost"
-}
-```
-
-### RAG Sorgulama
-
-```bash
-curl -X POST http://localhost:8000/rag/query \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Velocity saldırısı nedir?"}'
-```
-
-Yanıt:
-```json
-{
-  "query": "Velocity saldırısı nedir?",
-  "answer": "Velocity saldırıları, aynı karttan kısa sürede yapılan...",
-  "sources": ["fraud_policy.md", "anomaly_guidelines.md"],
-  "reasoning_steps": []
-}
-```
-
-### Sistem Durumu
-
-```bash
-curl http://localhost:8000/health
-```
-
-## Proje Yapısı
+## 📁 Project Structure
 
 ```
-sds_case_study/
+fraud-detection-platform/
 ├── config/
-│   ├── settings.py              # Pydantic BaseSettings (model, path, weight config)
-│   ├── fraud_rules.yaml         # 10 YAML kural tanımı
-│   └── knowledge_base/
-│       ├── fraud_policy.md      # Dolandırıcılık politikası (RAG kaynağı)
-│       ├── anomaly_guidelines.md # Anomali yönergeleri (RAG kaynağı)
-│       └── experimental_rules.md # Deneysel kurallar (RAG kaynağı)
+│   ├── settings.py                 # Pydantic settings
+│   ├── fraud_rules.yaml            # 10 business rules
+│   └── knowledge_base/             # RAG knowledge base (3 docs)
+│       ├── fraud_policy.md
+│       ├── anomaly_guidelines.md
+│       └── experimental_rules.md   # Fictional rules for RAG test
 ├── src/
-│   ├── container.py             # DI Container (dependency_injector)
-│   ├── data/
-│   │   ├── loader.py            # Veri yükleme, birleştirme, kalite analizi
-│   │   └── profiler.py          # Outlier, dağılım, ilişki analizi
-│   ├── features/
-│   │   └── engineer.py          # 36 feature üretimi (data leakage önlemli)
-│   ├── anomaly/
-│   │   ├── detectors.py         # 5 Strategy pattern detector (Column, Multivariate, Entity, Temporal, Supervized)
-│   │   ├── aggregator.py        # MinMax + weighted aggregation (5 katman)
-│   │   └── engine.py            # AnomalyEngine pipeline facade
-│   ├── context/
-│   │   ├── adjusters.py         # 6 context adjuster
-│   │   └── engine.py            # ContextEngine composite
-│   ├── rules/
-│   │   ├── evaluator.py         # YAML rule parser + evaluator
-│   │   └── engine.py            # RuleEngine facade
-│   ├── rag/
-│   │   └── pipeline.py          # ChromaDB + Ollama RAG pipeline
-│   ├── agents/
-│   │   ├── message_bus.py       # Pub/sub mesajlaşma sistemi
-│   │   └── orchestrator.py      # 5 agent + LLM delegation + parallel execution
-│   └── api/
-│       ├── main.py              # FastAPI endpoint'leri
-│       └── schemas.py           # Pydantic request/response modelleri
+│   ├── container.py                # DI Container (dependency_injector)
+│   ├── data/                       # DataLoader + DataProfiler
+│   ├── features/                   # FeatureEngineer (36 features)
+│   ├── anomaly/                    # 5-layer detection engine
+│   ├── context/                    # 6 context adjusters
+│   ├── rules/                      # Vectorized YAML rule engine
+│   ├── rag/                        # RAG pipeline (ChromaDB + Ollama)
+│   ├── agents/                     # Multi-agent system + MessageBus
+│   └── api/                        # FastAPI endpoints
 ├── scripts/
-│   └── run_pipeline.py          # 6 FAZ pipeline (data→features→supervised→anomaly→context→rules)
-├── notebooks/
-│   ├── 01_data_prep.py          # Time-based split, null handling, freq encoding
-│   ├── 02_baseline_models.py    # LightGBM + XGBoost 5-fold CV
-│   ├── 03_shap_importance.py    # SHAP TreeExplainer, top-20 features
-│   ├── 04_threshold_optimization.py  # PR curve, cost-sensitive threshold
-│   ├── 05_comparison.py         # Unsupervised vs Supervized AUC/AP comparison
-│   ├── 06_ensemble.py           # Alpha sweep (unsup+sup ensemble)
-│   ├── 07_conclusion.py         # Summary + architecture integration plan
-│   ├── 08_threshold_analysis.py # Final score threshold analizi (AP, Precision@K)
-│   ├── 09_unsupervised_experiments.py # IF katmanları deneyi (Column, Multivariate, Entity, Temporal)
-│   ├── 10_column_detector_improvements.py # COPOD, Elliptic Envelope, DBSCAN karşılaştırma
-│   ├── 11_roc_pr_curves.py        # ROC/PR eğrileri (7 katman)
-│   ├── 12_rag_test.py            # RAG pipeline sorgu testi
-│   └── 13_agent_test.py          # Agent sistemi birim testi (17/17 PASSED)
-├── data/
-│   ├── raw/                     # Orijinal CSV dosyaları
-│   ├── processed/               # Parquet formatında işlenmiş veri
-│   ├── outputs/                 # Anomali skorları, profiling sonuçları
-│   └── chroma_db/               # ChromaDB vektör veritabanı
+│   ├── run_pipeline.py             # Full pipeline orchestrator
+│   ├── run_drift_report.py         # Drift + PSI analysis
+│   ├── run_eda.py                  # Exploratory data analysis
+│   ├── start_all.bat / .sh         # Launch all 3 services
+├── notebooks/                      # 13 exploration notebooks
+├── tests/                          # Test suite
+├── data/                           # (gitignored) CSVs, parquet, cache
+├── streamlit_app.py                # Interactive demo UI
+├── docker-compose.yml              # Containerized deployment
+├── Dockerfile
 ├── requirements.txt
 ├── .env.example
-├── TECHNICAL_DOC.md             # Teknik dokümantasyon
-└── README.md                    # Bu dosya
+└── README.md
 ```
 
-## Kullanılan Teknolojiler
+---
 
-| Teknoloji | Kullanım Amacı |
-|-----------|---------------|
-| Python 3.12 | Ana programlama dili |
-| pandas, numpy | Veri işleme |
-| scikit-learn | IsolationForest, RobustScaler, train_test_split |
-| xgboost | SupervizedDetector (XGBoost classifier) |
-| shap | Feature importance (TreeExplainer) |
-| joblib | Model serialization |
-| ChromaDB | Vektör veritabanı (RAG) |
-| sentence-transformers | Embedding üretimi |
-| Ollama | Local LLM (gemma4:e2b, qwen2.5:1.5b, gemma3:1b) |
-| FastAPI + Uvicorn | API servisleştirme |
-| Pydantic | Veri doğrulama ve settings |
-| dependency_injector | DI Container |
-| PyYAML | Kural dosyası okuma |
-| loguru | Logging |
-| scipy | İstatistiksel analiz |
+## 🎯 Design Patterns
 
-## Model Sonuçları
+| Pattern | Usage |
+|---------|-------|
+| **Strategy** | 5 anomaly detectors implementing `BaseDetector` interface |
+| **Composite** | 6 context adjusters implementing `BaseAdjuster` |
+| **Facade** | `AnomalyEngine`, `ContextEngine`, `RuleEngine` — hide subsystem complexity |
+| **Observer / Pub-Sub** | `MessageBus` for inter-agent communication |
+| **Dependency Injection** | `dependency_injector` Container — 7 providers, fail-soft |
+| **Template Method** | `BaseAgent` defines `run()`, subclasses implement `_execute_impl()` |
 
-**Not:** Veri %3.5 fraud oranıyla yüksek derecede dengesiz olduğundan **AP (AUC-PR)** birincil metrik olarak kullanılmıştır. AUC-ROC dengesiz veride yanıltıcıdır — referans olarak verilmiştir.
+---
 
-### Per-Katman Performans (Test Set — Time-based Split)
+## 🔬 MLOps
 
-| Katman | AP (AUC-PR) | AUC-ROC (ref) |
-|--------|-------------|---------------|
-| Column | 0.088 | 0.723 |
-| Multivariate | 0.053 | 0.622 |
-| Entity | 0.049 | 0.576 |
-| Temporal | 0.042 | 0.552 |
-| **Supervized (XGBoost)** | **0.556** | 0.919 |
+### MLflow Integration
+- Experiment: `fraud_detection_supervized`
+- Tracked: hyperparameters, AUC, AP, best_iteration
+- Model registry: XGBoost with input signature
+- All training runs browsable in `mlflow ui`
 
-### Aggregated Skor Performansı (Test Set)
+### Drift Monitoring
+- **Engine:** Evidently 0.7+ if compatible, otherwise manual PSI (Python 3.12 compatibility fallback)
+- **Threshold:** PSI > 0.2 = drift detected
+- **Output:** `data/outputs/drift_report.html` + `data/outputs/drift_summary.json`
 
-| Skor | AP (AUC-PR) | AUC-ROC (ref) | Separation |
-|------|-------------|---------------|------------|
-| 4 katman unsupervised | 0.061 | 0.646 | +0.050 |
-| 5 katman (sup=0.55) | 0.232 | 0.830 | +0.349 |
-| Supervized tek başına | 0.556 | 0.919 | +0.533 |
+---
 
-### Threshold Analizi (Final Score — Test Set)
+## 🛠️ Tech Stack
 
-| Senaryo | Threshold | Recall | Precision | Yorum |
-|---------|-----------|--------|-----------|-------|
-| F1-optimal | 0.71 | %31 | %31 | Dengeli |
-| Cost-optimal (FN:FP=10:1) | 0.50 | %57 | %18 | Kaçan fraud pahalıysa |
-| Precision@1000 | — | %12 | %48 | İnceleme kapasitesi sınırlıysa |
+| Layer | Technology |
+|-------|-----------|
+| **ML / Anomaly** | scikit-learn (IsolationForest), XGBoost, LightGBM, SHAP |
+| **Data** | pandas, NumPy, PyArrow (Parquet) |
+| **API** | FastAPI, Pydantic, Uvicorn |
+| **RAG** | ChromaDB, sentence-transformers, Ollama |
+| **Agents** | Custom async, ThreadPoolExecutor |
+| **DI** | dependency-injector |
+| **MLOps** | MLflow, Evidently (or manual PSI fallback) |
+| **UI** | Streamlit, Plotly |
+| **Logging** | loguru |
 
-### Supervized Model Detayları
+---
 
-| Model | Test AP | Test AUC (ref) | CV AUC |
-|-------|---------|----------------|--------|
-| LightGBM | 0.550 | 0.908 | 0.961 |
-| **XGBoost** | **0.556** | 0.919 | 0.963 |
+## 🐳 Docker
 
-### Ağırlıklar
+```bash
+# Build and run
+docker-compose up --build
 
-| Katman | Ağırlık | Tek Başına AP | Gerekçe |
-|--------|---------|---------------|---------|
-| column | 0.10 | 0.088 | Tek kolon anomalisi zayıf sinyal |
-| multivariate | 0.15 | 0.053 | Orta sinyal, IF 200 estimator |
-| entity | 0.10 | 0.049 | Davranış sapması, destekleyici |
-| temporal | 0.10 | 0.042 | Zaman faktörü, destekleyici |
-| **supervized** | **0.55** | **0.556** | En güçlü sinyal, karar verici |
+# API: http://localhost:8000/docs
+# Streamlit: http://localhost:8501
+# MLflow: http://localhost:5000
+```
 
-Ağırlıklar grid search ile doğrulanmıştır (sup=0.95 AUC-optimal ama bilerek 0.55 seçilmiştir — açıklanabilirlik ve production dayanıklılığı için).
+Note: Ollama must be running on the host (or in a separate container) for RAG to work.
 
-## Tasarım Desenleri
+---
 
-| Desen | Kullanım Yeri |
-|-------|--------------|
-| Strategy | Anomali detection katmanları (BaseDetector + 5 Strategy) |
-| Composite | Context adjuster'lar (BaseAdjuster) |
-| Facade | AnomalyEngine, ContextEngine, RuleEngine |
-| Observer/Pub-Sub | MessageBus (agent iletişimi) |
-| Dependency Injection | Container (dependency_injector) |
+## 📚 Documentation
+
+- **[TECHNICAL_DOC.md](TECHNICAL_DOC.md)** — Detailed architecture, decisions, trade-offs, performance analysis (Turkish)
+- **[Notebooks](notebooks/)** — 13 exploration notebooks (data prep, SHAP, ROC/PR curves, RAG tests, agent tests, etc.)
+
+---
+
+## ⚠️ Known Limitations
+
+- **RAG multilingual weakness:** Uses `all-MiniLM-L6-v2` (English-optimized). Turkish queries have lower retrieval quality. Multilingual embedding model recommended for production.
+- **Agent OOM on full pipeline:** AnomalyAgent doesn't pass `sample_size` through. Fix is 2 lines but introduces regression risk; deferred.
+- **Evidently 0.7 vs Python 3.12:** Pydantic-v1 incompatibility. Script auto-falls back to manual PSI.
+- **API response time (<50ms) relies on pre-computed cache:** Real-time streaming would need different architecture (Kafka + online inference).
+
+---
+
+## 🤝 Contributing
+
+This is a case study / reference architecture. Feel free to fork and adapt. For production use, see the limitations above and consider:
+- Federated learning for multi-tenant data privacy
+- Online learning for fast model updates
+- GNN for organized fraud ring detection
+- Streaming infrastructure (Kafka + Faust)
+
+---
+
+## 📜 License
+
+[MIT](LICENSE) — see LICENSE file for details.
+
+**Third-party data notice:** This project uses the [IEEE-CIS Fraud Detection dataset](https://www.kaggle.com/c/ieee-fraud-detection) under the competition's terms of use. The dataset is NOT included in this repository.
+
+---
+
+## 🙏 Acknowledgments
+
+- IEEE-CIS Fraud Detection dataset (Kaggle competition)
+- scikit-learn, XGBoost, ChromaDB, Ollama, MLflow, FastAPI, Streamlit communities
+- Local LLMs: gemma4:e2b, qwen2.5, gemma3
+
+---
+
+**Built with focus on production realism, explainability, and local-only execution.**

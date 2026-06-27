@@ -13,7 +13,20 @@ from src.container import Container
 
 def train_supervized(df_featured: pd.DataFrame, settings) -> None:
     import xgboost as xgb
-    from sklearn.metrics import roc_auc_score
+    from sklearn.metrics import roc_auc_score, average_precision_score
+
+    try:
+        import mlflow
+        from mlflow.models import infer_signature
+        mlflow_available = True
+    except ImportError:
+        mlflow_available = False
+
+    mlflow_run = None
+    if mlflow_available:
+        mlflow.set_experiment("fraud_detection_supervized")
+        mlflow_run = mlflow.start_run(run_name="xgboost_training")
+        logger.info("MLflow: experiment tracking aktif (run_id=%s)", mlflow_run.info.run_id)
 
     model_path = settings.outputs_dir / "supervized_model.pkl"
     artifacts_path = settings.outputs_dir / "supervized_artifacts.pkl"
@@ -56,7 +69,7 @@ def train_supervized(df_featured: pd.DataFrame, settings) -> None:
 
     scale_pos = (y_train == 0).sum() / max((y_train == 1).sum(), 1)
 
-    xgb_model = xgb.XGBClassifier(
+    xgb_params = dict(
         objective="binary:logistic",
         eval_metric="auc",
         n_estimators=1000,
@@ -72,10 +85,25 @@ def train_supervized(df_featured: pd.DataFrame, settings) -> None:
         verbosity=0,
         early_stopping_rounds=50,
     )
+
+    if mlflow_run:
+        mlflow.log_params({k: v for k, v in xgb_params.items() if not isinstance(v, (list, dict))})
+        mlflow.log_param("train_rows", len(X_train))
+        mlflow.log_param("test_rows", len(X_test))
+        mlflow.log_param("feature_count", len(feature_columns))
+        mlflow.log_param("scale_pos_weight", float(scale_pos))
+
+    xgb_model = xgb.XGBClassifier(**xgb_params)
     xgb_model.fit(X_train, y_train, eval_set=[(X_test, y_test)], verbose=False)
 
     test_pred = xgb_model.predict_proba(X_test)[:, 1]
     test_auc = roc_auc_score(y_test, test_pred)
+    test_ap = average_precision_score(y_test, test_pred)
+
+    if mlflow_run:
+        mlflow.log_metric("test_auc", float(test_auc))
+        mlflow.log_metric("test_average_precision", float(test_ap))
+        mlflow.log_metric("best_iteration", int(xgb_model.best_iteration))
 
     joblib.dump(xgb_model, model_path)
     joblib.dump({
@@ -86,9 +114,25 @@ def train_supervized(df_featured: pd.DataFrame, settings) -> None:
         "cat_cols": cat_cols,
     }, artifacts_path)
 
+    if mlflow_run:
+        try:
+            signature = infer_signature(X_test.head(100), xgb_model.predict_proba(X_test.head(100))[:, 1])
+            mlflow.xgboost.log_model(
+                xgb_model,
+                artifact_path="xgboost_model",
+                signature=signature,
+                input_example=X_test.head(5),
+            )
+        except Exception as exc:
+            logger.warning("MLflow: model log atlandi: %s", exc)
+        mlflow.end_run()
+
     print(f"      XGBoost AUC: {test_auc:.4f}")
+    print(f"      XGBoost AP (AUC-PR): {test_ap:.4f}")
     print(f"      Model: {model_path}")
     print(f"      Artifacts: {artifacts_path}")
+    if mlflow_available:
+        print(f"      MLflow: experiment 'fraud_detection_supervized' loglandi (mlflow ui)")
 
 
 def run_pipeline():
@@ -203,8 +247,8 @@ def run_pipeline():
     print(f"  {settings.outputs_dir / 'anomaly_scores.parquet'}")
     print(f"  {settings.outputs_dir / 'context_adjusted_scores.parquet'}")
     print(f"  {settings.outputs_dir / 'rule_evaluation.parquet'}")
-    print(f"\nAPI baslatmak icin:")
-    print(f"  uvicorn src.api.main:app --host 127.0.0.1 --port 8000")
+    print(f"\nAPI baslatmak icin (proje kök dizininden):")
+    print(f"  python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --app-dir .")
 
 
 if __name__ == "__main__":
